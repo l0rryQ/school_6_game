@@ -1,0 +1,31 @@
+#!/usr/bin/env fish
+
+set -l msg $argv[1]
+if test -z "$msg"
+    set msg "sync: "(date "+%Y-%m-%d %H:%M")
+end
+
+set -l branch (git rev-parse --abbrev-ref HEAD 2>/dev/null)
+if test -z "$branch"
+    echo "error: current directory is not a git repository."
+    exit 1
+end
+
+git add -A
+
+if not git diff --cached --quiet
+    git commit -m "$msg"
+else
+    echo "no new changes to commit."
+end
+
+git fetch origin
+if git show-ref --verify --quiet "refs/remotes/origin/$branch"
+    git pull --rebase origin "$branch"
+    or begin
+        echo "rebase conflict detected. resolve it and run: git rebase --continue"
+        exit 1
+    end
+end
+
+git push -u origin "$branch"
