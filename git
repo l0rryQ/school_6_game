@@ -2,7 +2,7 @@
 
 set -l msg $argv[1]
 if test -z "$msg"
-set msg "sync: "(date "+%H:%M:%S %d.%m.%Y")
+    set msg "sync: "(date "+%H:%M:%S %d.%m.%Y")
 end
 
 set -l branch (git rev-parse --abbrev-ref HEAD 2>/dev/null)
@@ -21,7 +21,7 @@ end
 
 git fetch origin
 if git show-ref --verify --quiet "refs/remotes/origin/$branch"
-    git ` --rebase origin "$branch"
+    git pull --rebase origin "$branch"
     or begin
         echo "rebase conflict detected. resolve it and run: git rebase --continue"
         exit 1

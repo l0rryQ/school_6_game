@@ -268,3 +268,183 @@ static func _draw_interior(ci: CanvasItem, id: String, r: Rect2) -> void:
 		# Лёгкая тень у входа.
 		Art.hgrad(ci, Rect2(x, y, 24.0, h), Color(0.05, 0.09, 0.08, 0.32), Color(0.05, 0.09, 0.08, 0.0))
 		Art.vgrad(ci, Rect2(x, b - 20.0, w, 20.0), Color(0.06, 0.10, 0.08, 0.0), Color(0.06, 0.10, 0.08, 0.35))
+
+
+# ---------------------------------------------------------------------------
+#  Дверное полотно в лёгкой псевдо-перспективе
+# ---------------------------------------------------------------------------
+
+static func _leaf_quad(r: Rect2, hinge_left: bool, angle: float) -> Array:
+	## Возвращает [TL, TR, BR, BL], где TL/BL — сторона петель, TR/BR — свободный край.
+	## При открытии внутрь свободный край «уезжает» в глубину проёма и слегка сжимается.
+	var length: float = r.size.x
+	var top: float = r.position.y
+	var bot: float = r.end.y
+	var yvp: float = 372.0
+	var c: float = cos(angle)
+	var s: float = sin(angle)
+	var k: float = 1.0 - 0.145 * s
+	if hinge_left:
+		var hx: float = r.position.x
+		var fx: float = hx + length * c
+		return [
+			Vector2(hx, top),
+			Vector2(fx, yvp + (top - yvp) * k),
+			Vector2(fx, yvp + (bot - yvp) * k),
+			Vector2(hx, bot),
+		]
+	var hx2: float = r.end.x
+	var fx2: float = hx2 - length * c
+	return [
+		Vector2(hx2, top),
+		Vector2(fx2, yvp + (top - yvp) * k),
+		Vector2(fx2, yvp + (bot - yvp) * k),
+		Vector2(hx2, bot),
+	]
+
+
+static func _q(tl: Vector2, tr: Vector2, br: Vector2, bl: Vector2, u: float, v: float) -> Vector2:
+	var top_p: Vector2 = tl.lerp(tr, u)
+	var bot_p: Vector2 = bl.lerp(br, u)
+	return top_p.lerp(bot_p, v)
+
+
+static func _quad_pts(tl: Vector2, tr: Vector2, br: Vector2, bl: Vector2, u0: float, v0: float, u1: float, v1: float) -> PackedVector2Array:
+	return PackedVector2Array([
+		_q(tl, tr, br, bl, u0, v0), _q(tl, tr, br, bl, u1, v0),
+		_q(tl, tr, br, bl, u1, v1), _q(tl, tr, br, bl, u0, v1),
+	])
+
+
+static func _panel(ci: CanvasItem, tl: Vector2, tr: Vector2, br: Vector2, bl: Vector2, u0: float, v0: float, u1: float, v1: float, fill: Color, line: Color, lw: float, line_a: float = 1.0) -> PackedVector2Array:
+	var pts: PackedVector2Array = _quad_pts(tl, tr, br, bl, u0, v0, u1, v1)
+	ci.draw_colored_polygon(pts, fill)
+	Art.outline(ci, pts, Color(line, line_a), lw)
+	return pts
+
+
+static func _leaf_palette(id: String) -> Dictionary:
+	if id == "stairs":
+		return {
+			"a": Color(0.24, 0.44, 0.48), "b": Color(0.13, 0.29, 0.33),
+			"glass_hi": Color(0.58, 0.75, 0.74), "glass_lo": Color(0.28, 0.48, 0.51),
+			"glass_frame": Color(0.11, 0.23, 0.26), "glass_light": Color(0.87, 0.96, 0.93, 0.34),
+			"panel": Color(0.13, 0.29, 0.33), "panel_line": Color(0.37, 0.61, 0.64),
+			"handle": Color(0.94, 0.79, 0.49), "handle_dark": Color(0.53, 0.38, 0.19),
+			"plate": Color(0.85, 0.68, 0.40),
+		}
+	if id == "locker":
+		return {
+			"a": Color(0.69, 0.45, 0.29), "b": Color(0.48, 0.29, 0.18),
+			"glass_hi": Color(0.90, 0.77, 0.57), "glass_lo": Color(0.74, 0.55, 0.35),
+			"glass_frame": Color(0.40, 0.25, 0.15), "glass_light": Color(1.0, 0.95, 0.82, 0.34),
+			"panel": Color(0.53, 0.33, 0.19), "panel_line": Color(0.83, 0.61, 0.42),
+			"handle": Color(0.95, 0.81, 0.53), "handle_dark": Color(0.52, 0.34, 0.18),
+			"plate": Color(0.86, 0.67, 0.38),
+		}
+	return {
+		"a": Color(0.52, 0.73, 0.67), "b": Color(0.33, 0.55, 0.49),
+		"glass_hi": Color(0.90, 0.96, 0.93), "glass_lo": Color(0.69, 0.84, 0.79),
+		"glass_frame": Color(0.30, 0.51, 0.46), "glass_light": Color(1.0, 1.0, 1.0, 0.45),
+		"panel": Color(0.35, 0.57, 0.51), "panel_line": Color(0.67, 0.83, 0.77),
+		"handle": Color(0.95, 0.89, 0.76), "handle_dark": Color(0.32, 0.48, 0.43),
+		"plate": Color(0.91, 0.86, 0.75),
+	}
+
+
+static func _draw_leaf(ci: CanvasItem, id: String, tl: Vector2, tr: Vector2, br: Vector2, bl: Vector2, angle: float) -> void:
+	var p: Dictionary = _leaf_palette(id)
+	var a: Color = p["a"]
+	var b: Color = p["b"]
+	var g_hi: Color = p["glass_hi"]
+	var g_lo: Color = p["glass_lo"]
+	var g_frame: Color = p["glass_frame"]
+	var g_light: Color = p["glass_light"]
+	var panel_c: Color = p["panel"]
+	var panel_l: Color = p["panel_line"]
+	var handle_c: Color = p["handle"]
+	var handle_d: Color = p["handle_dark"]
+	var plate_c: Color = p["plate"]
+
+	# Основа полотна с мягким градиентом от петель к свободному краю.
+	ci.draw_polygon(PackedVector2Array([tl, tr, br, bl]), PackedColorArray([a, b, b.darkened(0.10), a.darkened(0.06)]))
+	# Торец полотна (виден при открытии).
+	if absf(angle) > 0.04:
+		var th: float = 2.2 + 3.0 * sin(minf(absf(angle), 1.2))
+		var edge_c := Color(b.darkened(0.35), 0.85)
+		ci.draw_line(tr, br, edge_c, th, true)
+
+	# Тонкая рамка-филёнка по периметру.
+	Art.outline(ci, _quad_pts(tl, tr, br, bl, 0.045, 0.022, 0.955, 0.978), Color(a.lightened(0.28), 0.34), 1.3)
+
+	# Верхняя стеклянная филёнка.
+	var gu0: float = 0.16
+	var gv0: float = 0.065
+	var gu1: float = 0.84
+	var gv1: float = 0.43
+	_panel(ci, tl, tr, br, bl, gu0, gv0, gu1, gv1, g_lo, g_frame, 2.8)
+	# Блик-«клин» на стекле.
+	Art.poly(ci, PackedVector2Array([
+		_q(tl, tr, br, bl, gu0 + 0.035, gv0 + 0.024),
+		_q(tl, tr, br, bl, gu0 + 0.30, gv0 + 0.024),
+		_q(tl, tr, br, bl, gu0 + 0.035, gv1 - 0.05),
+	]), Color(g_hi, 0.52))
+	Art.poly(ci, PackedVector2Array([
+		_q(tl, tr, br, bl, gu1 - 0.26, gv0 + 0.03),
+		_q(tl, tr, br, bl, gu1 - 0.035, gv0 + 0.03),
+		_q(tl, tr, br, bl, gu1 - 0.035, gv1 - 0.055),
+	]), Color(g_light, 0.55))
+	Art.outline(ci, _quad_pts(tl, tr, br, bl, gu0 + 0.03, gv0 + 0.022, gu1 - 0.03, gv1 - 0.026), Color(g_frame.lightened(0.2), 0.35), 1.1)
+
+	if id == "medical":
+		# Зелёный крест на стекле.
+		var cc := Color(0.22, 0.52, 0.43, 0.92)
+		var arm: float = 0.105
+		var cv: float = 0.2475
+		ci.draw_line(_q(tl, tr, br, bl, 0.5 - arm, cv), _q(tl, tr, br, bl, 0.5 + arm, cv), cc, 4.6, true)
+		ci.draw_line(_q(tl, tr, br, bl, 0.5, cv - 0.085), _q(tl, tr, br, bl, 0.5, cv + 0.085), cc, 4.6, true)
+	elif id == "locker":
+		# Маленькая морозная звёздочка-гравировка.
+		var sc := _q(tl, tr, br, bl, 0.5, 0.25)
+		Art.sparkle(ci, sc, 7.0, Color(1.0, 0.96, 0.85, 0.55))
+
+	# Две нижние филёнки.
+	_panel(ci, tl, tr, br, bl, 0.16, 0.505, 0.84, 0.665, panel_c, Color(panel_l, 0.85), 1.6)
+	_panel(ci, tl, tr, br, bl, 0.16, 0.715, 0.84, 0.925, panel_c, Color(panel_l, 0.85), 1.6)
+	# Внутренние блики филёнок.
+	ci.draw_line(_q(tl, tr, br, bl, 0.18, 0.52), _q(tl, tr, br, bl, 0.82, 0.52), Color(panel_l, 0.28), 1.2, true)
+	ci.draw_line(_q(tl, tr, br, bl, 0.18, 0.73), _q(tl, tr, br, bl, 0.82, 0.73), Color(panel_l, 0.28), 1.2, true)
+	# Блик на нижней части полотна.
+	Art.poly(ci, PackedVector2Array([
+		_q(tl, tr, br, bl, 0.06, 0.06), _q(tl, tr, br, bl, 0.10, 0.06),
+		_q(tl, tr, br, bl, 0.10, 0.94), _q(tl, tr, br, bl, 0.06, 0.94),
+	]), Color(1.0, 1.0, 1.0, 0.07))
+
+	# Латунная накладка на нижней филёнке.
+	var pu0: float = 0.35
+	var pu1: float = 0.65
+	var pv0: float = 0.765
+	var pv1: float = 0.825
+	_panel(ci, tl, tr, br, bl, pu0, pv0, pu1, pv1, plate_c, plate_c.darkened(0.35), 1.2)
+	var slot0 := _q(tl, tr, br, bl, pu0 + 0.04, (pv0 + pv1) * 0.5)
+	var slot1 := _q(tl, tr, br, bl, pu1 - 0.04, (pv0 + pv1) * 0.5)
+	ci.draw_line(slot0, slot1, Color(plate_c.darkened(0.48), 0.7), 1.6, true)
+
+	# Ручка и замочная скважина у свободного края.
+	var hu: float = 0.86
+	var hp0 := _q(tl, tr, br, bl, hu, 0.485)
+	var hp1 := _q(tl, tr, br, bl, hu, 0.575)
+	ci.draw_line(hp0 + Vector2(2.0, 2.0), hp1 + Vector2(2.0, 2.0), Color(0.0, 0.0, 0.0, 0.28), 5.2, true)
+	Art.rounded_line(ci, hp0, hp1, handle_d, 5.2)
+	Art.rounded_line(ci, hp0, hp1, handle_c, 3.4)
+	ci.draw_circle(hp0, 3.2, handle_c.lightened(0.18))
+	ci.draw_arc(hp0, 3.2, PI * 0.2, PI * 1.1, 8, Color(handle_d, 0.6), 1.2, true)
+	var kc := _q(tl, tr, br, bl, hu, 0.628)
+	ci.draw_circle(kc, 3.4, handle_d.darkened(0.08))
+	ci.draw_circle(kc, 1.3, handle_c.darkened(0.05))
+
+	# Тень у пола на полотне.
+	Art.poly(ci, PackedVector2Array([
+		_q(tl, tr, br, bl, 0.0, 0.955), _q(tl, tr, br, bl, 1.0, 0.955),
+		_q(tl, tr, br, bl, 1.0, 1.0), _q(tl, tr, br, bl, 0.0, 1.0),
+	]), Color(0.06, 0.03, 0.02, 0.22))
